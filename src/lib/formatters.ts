@@ -21,3 +21,39 @@ export function parseCurrency(formatted: string): number {
   const num = parseFloat(clean);
   return isNaN(num) ? 0 : num;
 }
+
+/** Arredondamento usado tanto no motor quanto no texto. */
+export function roundTo(v: number, decimals: number): number {
+  const f = Math.pow(10, decimals);
+  return Math.round(v * f) / f;
+}
+
+/**
+ * Número em formato brasileiro, com até `dec` casas decimais e sem
+ * zeros à direita: 100 → "100"; 37.5 → "37,5"; 40.22 → "40,22".
+ */
+export function fmtNum(v: number, dec: number): string {
+  return roundTo(v, dec).toLocaleString('pt-BR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: dec,
+  });
+}
+
+/** Fração (0–1) como percentual brasileiro: 0.375 → "37,5%". */
+export function fmtFrac(v: number, dec: number): string {
+  return fmtNum(v * 100, dec) + '%';
+}
+
+/** Valor já em pontos percentuais: 70.1 → "70,1%". */
+export function fmtPct(v: number, dec: number): string {
+  return fmtNum(v, dec) + '%';
+}
+
+/** Inteiro com separador de milhar: 1234 → "1.234". */
+export function fmtInt(v: number): string {
+  return v.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+}
+
+export function fmtMoney(v: number): string {
+  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}

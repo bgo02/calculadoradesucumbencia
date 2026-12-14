@@ -1,5 +1,5 @@
 /**
- * Pre-built examples for testing the calculator.
+ * Exemplos pré-montados para testar a calculadora.
  */
 
 export interface ExampleData {
@@ -9,9 +9,8 @@ export interface ExampleData {
   periodosAcolhidos: string;
   beneficioConcedido: boolean;
   dataAjuizamento: string;
-  derPedida: string;
+  dibPostulada: string;
   dibFixada: string;
-  marcoDefinidoPor: string;
   danoPedido: boolean;
   valorCausa: number;
   valorDanos: number;
@@ -29,10 +28,9 @@ export const EXAMPLES: ExampleData[] = [
     periodosAcolhidos:
       '01/01/1990 a 31/12/1995\n01/06/1998 a 30/06/2003',
     beneficioConcedido: false,
-    dataAjuizamento: '15/03/2020',
-    derPedida: '01/01/2019',
+    dataAjuizamento: '',
+    dibPostulada: '',
     dibFixada: '',
-    marcoDefinidoPor: '',
     danoPedido: false,
     valorCausa: 0,
     valorDanos: 0,
@@ -41,7 +39,7 @@ export const EXAMPLES: ExampleData[] = [
     limiarSucumbencia: 10,
   },
   {
-    label: 'Exemplo 2 — Benefício concedido, DIB = DER pedida, com AJG',
+    label: 'Exemplo 2 — Benefício concedido, DIB = DIB postulada, com AJG',
     description: 'Êxito médio em períodos. DIB fixada na data postulada. Parte autora com AJG.',
     periodosControvertidos:
       '01/03/1985 a 28/02/1990\n01/07/1995 a 30/06/2000\n01/01/2005 a 31/12/2010',
@@ -49,9 +47,8 @@ export const EXAMPLES: ExampleData[] = [
       '01/03/1985 a 28/02/1990\n01/01/2005 a 31/12/2010',
     beneficioConcedido: true,
     dataAjuizamento: '10/06/2022',
-    derPedida: '01/01/2021',
+    dibPostulada: '01/01/2021',
     dibFixada: '01/01/2021',
-    marcoDefinidoPor: 'DER original',
     danoPedido: false,
     valorCausa: 0,
     valorDanos: 0,
@@ -61,21 +58,36 @@ export const EXAMPLES: ExampleData[] = [
   },
   {
     label: 'Exemplo 3 — DIB posterior, dano moral alto (redutor visível)',
-    description: 'Benefício concedido com DIB diversa. Pedido de danos morais significativo.',
+    description: 'Benefício concedido com DIB entre a postulada e o ajuizamento. Pedido de danos morais significativo.',
     periodosControvertidos:
       '01/01/1992 a 31/12/1997\n01/01/2000 a 31/12/2005\n01/01/2008 a 31/12/2012',
     periodosAcolhidos:
       '01/01/1992 a 31/12/1997\n01/01/2000 a 31/12/2005\n01/01/2008 a 31/12/2012',
     beneficioConcedido: true,
     dataAjuizamento: '01/07/2023',
-    derPedida: '01/01/2020',
+    dibPostulada: '01/01/2020',
     dibFixada: '01/01/2022',
-    marcoDefinidoPor: 'Reafirmação da DER',
     danoPedido: true,
     valorCausa: 150000,
     valorDanos: 50000,
     ajg: true,
     casasDecimais: 2,
+    limiarSucumbencia: 10,
+  },
+  {
+    label: 'Exemplo 4 — DIB fixada após o ajuizamento, sem AJG',
+    description: 'Reafirmação da DER para data posterior ao ajuizamento. Períodos integralmente acolhidos.',
+    periodosControvertidos: '01/01/1995 a 31/12/2000',
+    periodosAcolhidos: '01/01/1995 a 31/12/2000',
+    beneficioConcedido: true,
+    dataAjuizamento: '02/04/2024',
+    dibPostulada: '10/01/2023',
+    dibFixada: '10/05/2024',
+    danoPedido: false,
+    valorCausa: 0,
+    valorDanos: 0,
+    ajg: false,
+    casasDecimais: 1,
     limiarSucumbencia: 10,
   },
 ];

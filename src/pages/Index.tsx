@@ -2,22 +2,19 @@ import { useState, useCallback } from 'react';
 import { Scale, Calendar, FileText, ClipboardCopy, Download, RotateCcw, Beaker, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { FormSection } from '@/components/FormSection';
 import { CalculationMemory } from '@/components/CalculationMemory';
-import { CalcInput, CalcResult, calculate } from '@/lib/calculator';
+import { CalcInput, CalcResult, CalcWarning, calculate } from '@/lib/calculator';
 import { generateMinuta } from '@/lib/minutaGenerator';
 import { EXAMPLES, ExampleData } from '@/lib/examples';
-import { formatDateInput, formatCurrencyInput, parseCurrency } from '@/lib/formatters';
+import { formatDateInput, formatCurrencyInput, parseCurrency, fmtMoney, fmtPct } from '@/lib/formatters';
 import { toast } from 'sonner';
-
-const MARCO_OPTIONS = ['', 'DER original', 'Reafirmação da DER', 'Desde a citação (tema 1124)', 'Outro'] as const;
 
 const Index = () => {
   const [periodosControvertidos, setPeriodosControvertidos] = useState('');
   const [periodosAcolhidos, setPeriodosAcolhidos] = useState('');
   const [beneficioConcedido, setBeneficioConcedido] = useState(false);
   const [dataAjuizamento, setDataAjuizamento] = useState('');
-  const [derPedida, setDerPedida] = useState('');
+  const [dibPostulada, setDibPostulada] = useState('');
   const [dibFixada, setDibFixada] = useState('');
-  const [marcoDefinidoPor, setMarcoDefinidoPor] = useState('');
   const [danoPedido, setDanoPedido] = useState(false);
   const [valorCausaDisplay, setValorCausaDisplay] = useState('');
   const [valorDanosDisplay, setValorDanosDisplay] = useState('');
@@ -28,26 +25,25 @@ const Index = () => {
   const [result, setResult] = useState<CalcResult | null>(null);
   const [minuta, setMinuta] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
+  const [warnings, setWarnings] = useState<CalcWarning[]>([]);
 
   const loadExample = useCallback((ex: ExampleData) => {
     setPeriodosControvertidos(ex.periodosControvertidos);
     setPeriodosAcolhidos(ex.periodosAcolhidos);
     setBeneficioConcedido(ex.beneficioConcedido);
     setDataAjuizamento(ex.dataAjuizamento);
-    setDerPedida(ex.derPedida);
+    setDibPostulada(ex.dibPostulada);
     setDibFixada(ex.dibFixada);
-    setMarcoDefinidoPor(ex.marcoDefinidoPor);
     setDanoPedido(ex.danoPedido);
-    const vc = ex.valorCausa;
-    const vd = ex.valorDanos;
-    setValorCausaDisplay(vc ? (vc / 100 * 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '');
-    setValorDanosDisplay(vd ? (vd / 100 * 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '');
+    setValorCausaDisplay(ex.valorCausa ? fmtMoney(ex.valorCausa) : '');
+    setValorDanosDisplay(ex.valorDanos ? fmtMoney(ex.valorDanos) : '');
     setAjg(ex.ajg);
     setCasasDecimais(ex.casasDecimais);
     setLimiarSucumbencia(ex.limiarSucumbencia);
     setResult(null);
     setMinuta('');
     setErrors([]);
+    setWarnings([]);
     toast.success('Exemplo carregado!');
   }, []);
 
@@ -59,9 +55,8 @@ const Index = () => {
       periodosAcolhidos,
       beneficioConcedido,
       dataAjuizamento,
-      derPedida,
+      dibPostulada,
       dibFixada,
-      marcoDefinidoPor,
       danoPedido,
       valorCausa,
       valorDanos,
@@ -71,6 +66,7 @@ const Index = () => {
     };
 
     const { result: r, errors: errs } = calculate(input);
+    setWarnings(r.warnings);
 
     if (errs.length > 0) {
       setErrors(errs);
@@ -83,7 +79,7 @@ const Index = () => {
     setResult(r);
     setMinuta(generateMinuta(r));
     toast.success('Cálculo realizado com sucesso!');
-  }, [periodosControvertidos, periodosAcolhidos, beneficioConcedido, dataAjuizamento, derPedida, dibFixada, marcoDefinidoPor, danoPedido, valorCausaDisplay, valorDanosDisplay, ajg, casasDecimais, limiarSucumbencia]);
+  }, [periodosControvertidos, periodosAcolhidos, beneficioConcedido, dataAjuizamento, dibPostulada, dibFixada, danoPedido, valorCausaDisplay, valorDanosDisplay, ajg, casasDecimais, limiarSucumbencia]);
 
   const handleCopy = useCallback(() => {
     if (!minuta) return;
@@ -108,9 +104,8 @@ const Index = () => {
     setPeriodosAcolhidos('');
     setBeneficioConcedido(false);
     setDataAjuizamento('');
-    setDerPedida('');
+    setDibPostulada('');
     setDibFixada('');
-    setMarcoDefinidoPor('');
     setDanoPedido(false);
     setValorCausaDisplay('');
     setValorDanosDisplay('');
@@ -120,6 +115,7 @@ const Index = () => {
     setResult(null);
     setMinuta('');
     setErrors([]);
+    setWarnings([]);
   }, []);
 
   return (
@@ -198,69 +194,67 @@ const Index = () => {
 
             <FormSection
               title="Resultado do Benefício"
-              description="Dados sobre concessão e datas (DER/DIB)"
+              description="Data-base: ajuizamento (vencidas + 12 vincendas)"
               icon={<CheckCircle2 className="h-4 w-4" />}
             >
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="col-span-2">
-                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Benefício concedido? *
-                  </label>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setBeneficioConcedido(true)}
-                      className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
-                        beneficioConcedido
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'bg-card text-card-foreground hover:bg-muted'
-                      }`}
-                    >
-                      Sim
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBeneficioConcedido(false)}
-                      className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
-                        !beneficioConcedido
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'bg-card text-card-foreground hover:bg-muted'
-                      }`}
-                    >
-                      Não
-                    </button>
-                  </div>
-                </div>
-                <div className="col-span-2">
-                  <label htmlFor="dataAjuizamento" className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Data do ajuizamento *
-                  </label>
-                  <input
-                    id="dataAjuizamento"
-                    type="text"
-                    value={dataAjuizamento}
-                    onChange={e => setDataAjuizamento(formatDateInput(e.target.value))}
-                    placeholder="dd/mm/aaaa"
-                    className="w-full rounded-md border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Benefício concedido? *
+                </label>
+                <div className="flex gap-2 sm:max-w-xs">
+                  <button
+                    type="button"
+                    onClick={() => setBeneficioConcedido(true)}
+                    className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+                      beneficioConcedido
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'bg-card text-card-foreground hover:bg-muted'
+                    }`}
+                  >
+                    Sim
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBeneficioConcedido(false)}
+                    className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+                      !beneficioConcedido
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'bg-card text-card-foreground hover:bg-muted'
+                    }`}
+                  >
+                    Não
+                  </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="derPedida" className="mb-1 block text-xs font-medium text-muted-foreground">
-                    DER/DIB pedida *
-                  </label>
-                  <input
-                    id="derPedida"
-                    type="text"
-                    value={derPedida}
-                    onChange={e => setDerPedida(formatDateInput(e.target.value))}
-                    placeholder="dd/mm/aaaa"
-                    className="w-full rounded-md border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                </div>
-                {beneficioConcedido && (
+              {beneficioConcedido && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="dataAjuizamento" className="mb-1 block text-xs font-medium text-muted-foreground">
+                      Data do ajuizamento *
+                    </label>
+                    <input
+                      id="dataAjuizamento"
+                      type="text"
+                      value={dataAjuizamento}
+                      onChange={e => setDataAjuizamento(formatDateInput(e.target.value))}
+                      placeholder="dd/mm/aaaa"
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="dibPostulada" className="mb-1 block text-xs font-medium text-muted-foreground">
+                      DIB postulada *
+                    </label>
+                    <input
+                      id="dibPostulada"
+                      type="text"
+                      value={dibPostulada}
+                      onChange={e => setDibPostulada(formatDateInput(e.target.value))}
+                      placeholder="dd/mm/aaaa"
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
                   <div>
                     <label htmlFor="dibFixada" className="mb-1 block text-xs font-medium text-muted-foreground">
                       DIB fixada *
@@ -274,36 +268,18 @@ const Index = () => {
                       className="w-full rounded-md border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                   </div>
-                )}
-              </div>
-
-              {beneficioConcedido && (
-                <div>
-                  <label htmlFor="marcoDefinidoPor" className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Marco definido por (opcional)
-                  </label>
-                  <select
-                    id="marcoDefinidoPor"
-                    value={marcoDefinidoPor}
-                    onChange={e => setMarcoDefinidoPor(e.target.value)}
-                    className="w-full rounded-md border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  >
-                    {MARCO_OPTIONS.map(o => (
-                      <option key={o} value={o}>{o || '— Selecione (opcional) —'}</option>
-                    ))}
-                  </select>
                 </div>
               )}
             </FormSection>
 
             <FormSection
               title="Dano Moral"
-              description="Se houver pedido de indenização por danos morais"
+              description="Pedido sempre tratado como rejeitado"
               icon={<AlertCircle className="h-4 w-4" />}
             >
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                  Há pedido de danos morais?
+                  Há pedido de danos morais (rejeitado)?
                 </label>
                 <div className="flex gap-2">
                   <button
@@ -348,7 +324,7 @@ const Index = () => {
                   </div>
                   <div>
                     <label htmlFor="valorDanos" className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Valor danos morais (R$) *
+                      Valor do dano moral (R$) *
                     </label>
                     <input
                       id="valorDanos"
@@ -442,6 +418,16 @@ const Index = () => {
               </div>
             )}
 
+            {warnings.length > 0 && (
+              <div className="rounded-md border border-warning/30 bg-warning/5 p-3">
+                {warnings.map((w, i) => (
+                  <p key={i} className="flex items-center gap-2 text-sm text-warning">
+                    <AlertCircle className="h-4 w-4 shrink-0" /> {w.message}
+                  </p>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-3">
               <button
                 onClick={handleCalculate}
@@ -480,15 +466,15 @@ const Index = () => {
             {result && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-lg border bg-card p-3 text-center shadow-sm">
-                  <p className="text-xs font-medium text-muted-foreground">Autor</p>
+                  <p className="text-xs font-medium text-muted-foreground">A cargo do INSS</p>
                   <p className="mt-1 text-2xl font-bold text-primary">
-                    {result.honorAutorPct.toFixed(result.casasDecimais)}%
+                    {fmtPct(result.autorPct, result.casasDecimais)}
                   </p>
                 </div>
                 <div className="rounded-lg border bg-card p-3 text-center shadow-sm">
-                  <p className="text-xs font-medium text-muted-foreground">Réu</p>
+                  <p className="text-xs font-medium text-muted-foreground">A cargo da parte autora</p>
                   <p className="mt-1 text-2xl font-bold text-accent">
-                    {result.honorReuPct.toFixed(result.casasDecimais)}%
+                    {fmtPct(result.reuPct, result.casasDecimais)}
                   </p>
                 </div>
               </div>
