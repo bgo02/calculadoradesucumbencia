@@ -1,40 +1,61 @@
 /**
- * Calculation engine for sucumbência previdenciária.
- * All formulas are documented inline for auditability.
+ * Motor de cálculo da sucumbência previdenciária.
+ *
+ * Data-base: o ajuizamento. A expressão econômica do pedido é estabilizada
+ * no momento em que foi formulado, pelo mesmo critério do valor da causa:
+ * parcelas vencidas até o ajuizamento acrescidas de doze vincendas
+ * (arts. 292, §§1º e 2º, e 323 do CPC).
+ *
+ * Fórmulas documentadas junto ao código, para auditoria.
  */
 
 import {
-  parsePeriods,
+  parsePeriodsDetailed,
   consolidate,
   countDays,
   intersect,
   parseSingleDate,
+  formatDate,
   MS_PER_DAY,
 } from './periodParser';
-
-/** Tolerância numérica para comparações de ponto flutuante. */
-const EPSILON = 1e-9;
+import { fmtPct } from './formatters';
 
 export interface CalcInput {
   periodosControvertidos: string;
   periodosAcolhidos: string;
   beneficioConcedido: boolean;
   dataAjuizamento: string;
-  derPedida: string;
+  dibPostulada: string;
   dibFixada: string;
-  marcoDefinidoPor: string;
+  /** Há pedido de dano moral (sempre tratado como rejeitado). */
   danoPedido: boolean;
   valorCausa: number;
   valorDanos: number;
   ajg: boolean;
   casasDecimais: number;
-  limiarSucumbencia: number; // percent, e.g. 10
+  limiarSucumbencia: number; // pontos percentuais, ex.: 10
 }
 
 export interface CalcWarning {
   field: string;
   message: string;
 }
+
+/**
+ * Situação do pedido temporal (benefício):
+ * - nao_concedido: benefício indeferido;
+ * - dib_igual: DIB fixada na data postulada;
+ * - dib_anterior: DIB fixada antes da postulada (atípico; gera aviso);
+ * - dib_posterior: DIB posterior à postulada e anterior ao horizonte;
+ * - dib_apos_horizonte: DIB fixada quando já completados doze meses
+ *   do ajuizamento — sem proveito aferível na data-base.
+ */
+export type CasoBeneficio =
+  | 'nao_concedido'
+  | 'dib_igual'
+  | 'dib_anterior'
+  | 'dib_posterior'
+  | 'dib_apos_horizonte';
 
 export interface CalcResult {
   // Períodos
@@ -44,12 +65,16 @@ export interface CalcResult {
 
   // Benefício
   beneficioConcedido: boolean;
+  casoBeneficio: CasoBeneficio;
   ajuizamento: Date | null;
-  derPedida: Date | null;
+  dibPostulada: Date | null;
   dibFixada: Date | null;
-  marcoDefinidoPor: string;
-  totalDiasRetro: number;
-  obtidoDiasRetro: number;
+  /** Data em que se completam doze meses do ajuizamento. */
+  horizonte: Date | null;
+  /** Dias entre a DIB postulada e o horizonte. */
+  diasPretendidos: number;
+  /** Dias entre a DIB fixada e o horizonte (0 se posterior a ele). */
+  diasObtidos: number;
   scoreBeneficio: number;
 
   // Combinação
@@ -62,36 +87,25 @@ export interface CalcResult {
   propDecDanos: number;
 
   // Resultado
+  /** Êxito global bruto (fração 0–1). */
   scoreFinal: number;
+  /** Parcela dos ônus a cargo do INSS, em pontos percentuais já arredondados. */
+  autorPct: number;
+  /** Parcela dos ônus a cargo da parte autora, em pontos percentuais. */
+  reuPct: number;
   sucumbMinAplicada: boolean;
   sucumbMinRegra: string;
-  autorShare: number;
-  reuShare: number;
-  honorAutorPct: number;
-  honorReuPct: number;
 
-  // AJG
+  // Parâmetros
   ajg: boolean;
   casasDecimais: number;
   limiarSucumbencia: number;
 
-  // Warnings
   warnings: CalcWarning[];
 }
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
-}
-
-/**
- * Dias entre duas datas, contagem inclusiva:
- *   daysBetween(01/01, 31/01) = 31.
- * Unifica a convenção adotada em countDays (períodos), de modo que
- * ambos os componentes do score (períodos e retroativo) utilizem a
- * mesma unidade de medida.
- */
-function daysBetween(a: Date, b: Date): number {
-  return Math.floor((b.getTime() - a.getTime()) / MS_PER_DAY) + 1;
 }
 
 function roundTo(v: number, decimals: number): number {
@@ -100,139 +114,188 @@ function roundTo(v: number, decimals: number): number {
 }
 
 /**
- * Normaliza pequenos resíduos de ponto flutuante para 0 ou 1.
- * Operações como scoreTempo * (1 - propDecDanos) podem produzir,
- * em certos cenários, valores como 0.999…998 ou 1.000…002. Sem
- * normalização, comparações de igualdade exata usadas no gerador
- * de minuta podem disparar o ramo errado (ex.: sucumbência
- * recíproca em lugar de sucumbência integral).
+ * Mesma data, doze meses depois (UTC). Para 29/02, usa 28/02 do ano
+ * seguinte, em vez do transbordamento para 01/03 que o Date faria.
  */
-function snap(v: number): number {
-  if (Math.abs(v) < EPSILON) return 0;
-  if (Math.abs(v - 1) < EPSILON) return 1;
-  return v;
+export function addDozeMeses(d: Date): Date {
+  const y = d.getUTCFullYear() + 1;
+  const m = d.getUTCMonth();
+  const day = d.getUTCDate();
+  const dt = new Date(Date.UTC(y, m, day));
+  if (dt.getUTCMonth() !== m) return new Date(Date.UTC(y, m + 1, 0));
+  return dt;
+}
+
+/**
+ * Dias de benefício abrangidos a partir de uma DIB, na data-base:
+ * do dia da DIB (inclusive) até a véspera do horizonte (inclusive),
+ * ou seja, horizonte − DIB. Zero se a DIB for igual ou posterior ao
+ * horizonte. Uma DIB igual ao ajuizamento abrange exatamente as doze
+ * vincendas (365 ou 366 dias).
+ */
+export function diasAteHorizonte(dib: Date, horizonte: Date): number {
+  return Math.max(0, Math.round((horizonte.getTime() - dib.getTime()) / MS_PER_DAY));
 }
 
 export function calculate(input: CalcInput): { result: CalcResult; errors: string[] } {
   const errors: string[] = [];
   const warnings: CalcWarning[] = [];
+  const dec = input.casasDecimais;
 
-  // Parse periods
-  const contRaw = parsePeriods(input.periodosControvertidos);
-  const contPeriods = consolidate(contRaw);
+  // ── Períodos ───────────────────────────────────────────────
+  // Score = dias acolhidos ÷ dias controvertidos, após consolidar
+  // sobreposições e limitar os acolhidos ao universo controvertido.
+  const contParsed = parsePeriodsDetailed(input.periodosControvertidos);
+  const acolParsed = parsePeriodsDetailed(input.periodosAcolhidos);
+
+  if (contParsed.descartada) {
+    warnings.push({
+      field: 'periodosControvertidos',
+      message: `Número ímpar de datas nos períodos controvertidos; a última (${formatDate(contParsed.descartada)}) foi desconsiderada. Verifique se o texto colado contém data alheia aos períodos.`,
+    });
+  }
+  if (acolParsed.descartada) {
+    warnings.push({
+      field: 'periodosAcolhidos',
+      message: `Número ímpar de datas nos períodos acolhidos; a última (${formatDate(acolParsed.descartada)}) foi desconsiderada. Verifique se o texto colado contém data alheia aos períodos.`,
+    });
+  }
+
+  const contPeriods = consolidate(contParsed.periods);
   const diasCont = countDays(contPeriods);
-
   if (diasCont === 0) {
     errors.push('Informe ao menos um período controvertido válido.');
   }
 
-  let acolPeriods = consolidate(parsePeriods(input.periodosAcolhidos));
-  if (acolPeriods.length > 0 && contPeriods.length > 0) {
-    acolPeriods = intersect(contPeriods, acolPeriods);
-  }
+  const acolBrutos = consolidate(acolParsed.periods);
+  const acolPeriods = contPeriods.length > 0 ? intersect(contPeriods, acolBrutos) : acolBrutos;
   const diasAcol = countDays(acolPeriods);
+  const diasFora = countDays(acolBrutos) - diasAcol;
+  if (diasFora > 0 && diasCont > 0) {
+    warnings.push({
+      field: 'periodosAcolhidos',
+      message: `${diasFora} dia(s) dos períodos acolhidos estão fora dos períodos controvertidos e foram desconsiderados.`,
+    });
+  }
   const scorePeriodos = diasCont > 0 ? clamp(diasAcol / diasCont, 0, 1) : 0;
 
-  // Parse benefit dates
-  const ajuizamento = parseSingleDate(input.dataAjuizamento);
-  const derPedida = parseSingleDate(input.derPedida);
-  const dibFixada = input.beneficioConcedido ? parseSingleDate(input.dibFixada) : null;
+  // ── Datas ──────────────────────────────────────────────────
+  // Só são exigidas (e consideradas) quando há concessão.
+  const concedido = input.beneficioConcedido;
+  const ajuizamento = concedido ? parseSingleDate(input.dataAjuizamento) : null;
+  const dibPostulada = concedido ? parseSingleDate(input.dibPostulada) : null;
+  const dibFixada = concedido ? parseSingleDate(input.dibFixada) : null;
 
-  if (!ajuizamento) errors.push('Informe a data do ajuizamento.');
-  if (!derPedida) errors.push('Informe a DIB postulada.');
-  if (input.beneficioConcedido && !dibFixada) errors.push('Informe a DIB fixada (benefício concedido).');
+  if (concedido) {
+    if (!ajuizamento) errors.push('Informe a data do ajuizamento.');
+    if (!dibPostulada) errors.push('Informe a DIB postulada.');
+    if (!dibFixada) errors.push('Informe a DIB fixada.');
+  }
 
-  // Sanity check: datas futuras
   const now = new Date();
-  const todayUtc = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-  const isFuture = (d: Date | null): boolean => !!d && d > todayUtc;
-  if (isFuture(ajuizamento)) {
-    warnings.push({ field: 'dataAjuizamento', message: 'Data de ajuizamento posterior a hoje; verifique.' });
-  }
-  if (isFuture(derPedida)) {
-    warnings.push({ field: 'derPedida', message: 'DIB postulada posterior a hoje; verifique.' });
-  }
-  if (isFuture(dibFixada)) {
-    warnings.push({ field: 'dibFixada', message: 'DIB fixada posterior a hoje; verifique.' });
+  const hoje = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const futuras: [Date | null, string, string][] = [
+    [ajuizamento, 'dataAjuizamento', 'Data do ajuizamento'],
+    [dibPostulada, 'dibPostulada', 'DIB postulada'],
+    [dibFixada, 'dibFixada', 'DIB fixada'],
+  ];
+  for (const [d, field, nome] of futuras) {
+    if (d && d > hoje) warnings.push({ field, message: `${nome} posterior a hoje; verifique.` });
   }
 
-  // Score benefício
+  // ── Benefício (pedido temporal) ────────────────────────────
+  // Horizonte H = ajuizamento + 12 meses.
+  // Valor de uma DIB = dias entre ela e H (zero se ≥ H).
+  // Score = valor(DIB fixada) ÷ valor(DIB postulada), limitado a [0, 1].
+  let casoBeneficio: CasoBeneficio = 'nao_concedido';
+  let horizonte: Date | null = null;
+  let diasPretendidos = 0;
+  let diasObtidos = 0;
   let scoreBeneficio = 0;
-  let totalDiasRetro = 0;
-  let obtidoDiasRetro = 0;
 
-  if (!input.beneficioConcedido) {
-    scoreBeneficio = 0;
-  } else if (ajuizamento && derPedida && dibFixada) {
-    if (dibFixada <= derPedida) {
-      scoreBeneficio = 1;
-    } else if (dibFixada >= ajuizamento) {
-      scoreBeneficio = 0;
+  if (concedido && ajuizamento && dibPostulada && dibFixada) {
+    horizonte = addDozeMeses(ajuizamento);
+    diasPretendidos = diasAteHorizonte(dibPostulada, horizonte);
+    diasObtidos = diasAteHorizonte(dibFixada, horizonte);
+
+    if (diasPretendidos === 0) {
+      errors.push(
+        `A DIB postulada (${formatDate(dibPostulada)}) é igual ou posterior à data em que se completam doze meses do ajuizamento (${formatDate(horizonte)}); verifique as datas.`,
+      );
     } else {
-      totalDiasRetro = daysBetween(derPedida, ajuizamento);
-      obtidoDiasRetro = daysBetween(dibFixada, ajuizamento);
-      if (totalDiasRetro <= 0) {
-        scoreBeneficio = dibFixada <= derPedida ? 1 : 0;
-        warnings.push({
-          field: 'derPedida',
-          message: 'DIB postulada igual ou posterior ao ajuizamento; verifique as datas.',
-        });
-      } else {
-        scoreBeneficio = clamp(obtidoDiasRetro / totalDiasRetro, 0, 1);
+      if (dibPostulada > ajuizamento) {
+        warnings.push({ field: 'dibPostulada', message: 'DIB postulada posterior ao ajuizamento; verifique.' });
       }
+      if (dibFixada < dibPostulada) {
+        warnings.push({ field: 'dibFixada', message: 'DIB fixada anterior à postulada; verifique.' });
+      }
+
+      if (dibFixada.getTime() === dibPostulada.getTime()) casoBeneficio = 'dib_igual';
+      else if (dibFixada < dibPostulada) casoBeneficio = 'dib_anterior';
+      else if (diasObtidos === 0) casoBeneficio = 'dib_apos_horizonte';
+      else casoBeneficio = 'dib_posterior';
+
+      scoreBeneficio = clamp(diasObtidos / diasPretendidos, 0, 1);
     }
   }
 
-  // Score tempo (50/50)
+  // ── Combinação (50/50) ─────────────────────────────────────
   const scoreTempo = 0.5 * scorePeriodos + 0.5 * scoreBeneficio;
 
-  // Dano moral
+  // ── Dano moral (sempre rejeitado) ──────────────────────────
+  // Redutor = valor do dano ÷ valor da causa (mesma data-base).
   let propDecDanos = 0;
-  if (input.danoPedido && input.valorCausa > 0) {
-    propDecDanos = Math.min(1, input.valorDanos / input.valorCausa);
+  if (input.danoPedido) {
+    if (!(input.valorCausa > 0)) errors.push('Informe o valor da causa.');
+    if (!(input.valorDanos > 0)) errors.push('Informe o valor pedido a título de dano moral.');
+    if (input.valorCausa > 0 && input.valorDanos >= input.valorCausa) {
+      errors.push('O valor do dano moral deve ser inferior ao valor da causa.');
+    }
+    if (input.valorCausa > 0 && input.valorDanos > 0 && input.valorDanos < input.valorCausa) {
+      propDecDanos = input.valorDanos / input.valorCausa;
+    }
   }
 
-  // Score final
   const scoreFinal = scoreTempo * (1 - propDecDanos);
 
-  // Normaliza resíduos de ponto flutuante para valores limpos,
-  // assegurando que o gerador de minuta receba sempre 0 ou 1 exatos
-  // quando o resultado matemático assim o indicar.
-  let autorShare = snap(scoreFinal);
-  let reuShare = snap(1 - autorShare);
+  // ── Distribuição e sucumbência mínima ──────────────────────
+  // Os percentuais são arredondados antes da comparação com o limiar,
+  // para que o número exibido na minuta seja o mesmo que decidiu o ramo.
+  const limiar = input.limiarSucumbencia;
+  if (!(limiar >= 0 && limiar <= 50)) {
+    errors.push('O limiar de sucumbência mínima deve estar entre 0% e 50%.');
+  }
+
+  let autorPct = roundTo(scoreFinal * 100, dec);
+  let reuPct = roundTo(100 - autorPct, dec);
   let sucumbMinAplicada = false;
   let sucumbMinRegra = '';
 
-  // Sucumbência mínima
-  const limiar = input.limiarSucumbencia / 100;
-  if (autorShare < limiar && autorShare > 0) {
-    autorShare = 0;
-    reuShare = 1;
+  if (autorPct > 0 && autorPct < limiar) {
+    sucumbMinRegra = `Êxito da parte autora (${fmtPct(autorPct, dec)}) inferior ao limiar de ${fmtPct(limiar, dec)}. Sucumbência integral da parte autora.`;
+    autorPct = 0;
+    reuPct = 100;
     sucumbMinAplicada = true;
-    sucumbMinRegra = `Êxito do autor (${(scoreFinal * 100).toFixed(1)}%) inferior ao limiar de ${input.limiarSucumbencia}%. Sucumbência integral em favor do réu.`;
-  } else if (reuShare < limiar && reuShare > 0) {
-    reuShare = 0;
-    autorShare = 1;
+  } else if (reuPct > 0 && reuPct < limiar) {
+    sucumbMinRegra = `Êxito do INSS (${fmtPct(reuPct, dec)}) inferior ao limiar de ${fmtPct(limiar, dec)}. Sucumbência integral do INSS.`;
+    reuPct = 0;
+    autorPct = 100;
     sucumbMinAplicada = true;
-    sucumbMinRegra = `Êxito do réu (${((1 - scoreFinal) * 100).toFixed(1)}%) inferior ao limiar de ${input.limiarSucumbencia}%. Sucumbência integral em favor do autor.`;
   }
-
-  const dec = input.casasDecimais;
-  const honorAutorPct = roundTo(autorShare * 10, dec);
-  const honorReuPct = roundTo(reuShare * 10, dec);
 
   return {
     result: {
       diasCont,
       diasAcol,
       scorePeriodos,
-      beneficioConcedido: input.beneficioConcedido,
+      beneficioConcedido: concedido,
+      casoBeneficio,
       ajuizamento,
-      derPedida,
+      dibPostulada,
       dibFixada,
-      marcoDefinidoPor: input.marcoDefinidoPor,
-      totalDiasRetro,
-      obtidoDiasRetro,
+      horizonte,
+      diasPretendidos,
+      diasObtidos,
       scoreBeneficio,
       scoreTempo,
       danoPedido: input.danoPedido,
@@ -240,15 +303,13 @@ export function calculate(input: CalcInput): { result: CalcResult; errors: strin
       valorDanos: input.valorDanos,
       propDecDanos,
       scoreFinal,
+      autorPct,
+      reuPct,
       sucumbMinAplicada,
       sucumbMinRegra,
-      autorShare,
-      reuShare,
-      honorAutorPct,
-      honorReuPct,
       ajg: input.ajg,
       casasDecimais: dec,
-      limiarSucumbencia: input.limiarSucumbencia,
+      limiarSucumbencia: limiar,
       warnings,
     },
     errors,

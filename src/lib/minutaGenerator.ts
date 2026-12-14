@@ -1,97 +1,87 @@
 /**
- * Generates the "minuta" text for pasting into court decisions.
- * Architecture: scenario-based templates with derived flags.
+ * Gera o texto da minuta de sucumbência para colagem na sentença.
+ * Arquitetura: modelos por cenário, a partir de flags derivadas do resultado.
  */
 
 import { CalcResult } from './calculator';
 import { formatDate } from './periodParser';
+import { fmtFrac, fmtPct, fmtInt, fmtMoney } from './formatters';
 
-// ── Helpers ──────────────────────────────────────────────────
-
-function pct(v: number, dec: number): string {
-  return (v * 100).toFixed(dec) + '%';
-}
-
-function fmtMoney(v: number): string {
-  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-}
-
-// ── Derived context ──────────────────────────────────────────
+// ── Contexto derivado ────────────────────────────────────────
 
 interface MinutaCtx {
   r: CalcResult;
   dec: number;
-  sp: string;
-  st: string;
-  sf: string;
-  isBeneficioConcedido: boolean;
-  isDibIgualOuAnterior: boolean;
-  isDibPosterior: boolean;
-  isSucumbenciaIntegralReu: boolean;
-  isSucumbenciaIntegralAutor: boolean;
-  isReciproca: boolean;
-  isMinimaAutor: boolean;
-  isMinimaReu: boolean;
-  hasDanos: boolean;
-  hasAjg: boolean;
+  sp: string; // êxito nos períodos
+  sb: string; // êxito no pedido temporal
+  st: string; // êxito combinado (tempo de contribuição)
+  sf: string; // êxito global
+  autor: string; // parcela a cargo do INSS
+  reu: string; // parcela a cargo da parte autora
+  integralInss: boolean;
+  integralAutor: boolean;
+  reciproca: boolean;
 }
 
 function buildCtx(r: CalcResult): MinutaCtx {
   const dec = r.casasDecimais;
-  const isBeneficioConcedido = r.beneficioConcedido;
-  const isDibIgualOuAnterior = isBeneficioConcedido && !!r.dibFixada && !!r.derPedida && r.dibFixada <= r.derPedida;
-  const isDibPosterior = isBeneficioConcedido && !isDibIgualOuAnterior;
-
-  // Após a normalização em calculator.ts, autorShare e reuShare são
-  // sempre exatamente 0 ou 1 quando não há sucumbência recíproca,
-  // o que torna seguras as comparações de igualdade abaixo.
-  const isMinimaReu = r.sucumbMinAplicada && r.autorShare === 1;
-  const isMinimaAutor = r.sucumbMinAplicada && r.autorShare === 0;
-  const isSucumbenciaIntegralReu = r.autorShare === 1;
-  const isSucumbenciaIntegralAutor = r.autorShare === 0;
-  const isReciproca = !isSucumbenciaIntegralReu && !isSucumbenciaIntegralAutor;
-
+  // autorPct/reuPct já vêm arredondados do motor; 0 e 100 são exatos.
+  const integralInss = r.autorPct === 100;
+  const integralAutor = r.autorPct === 0;
   return {
-    r, dec,
-    sp: pct(r.scorePeriodos, dec),
-    st: pct(r.scoreTempo, dec),
-    sf: pct(r.scoreFinal, dec),
-    isBeneficioConcedido,
-    isDibIgualOuAnterior,
-    isDibPosterior,
-    isSucumbenciaIntegralReu,
-    isSucumbenciaIntegralAutor,
-    isReciproca,
-    isMinimaAutor,
-    isMinimaReu,
-    hasDanos: r.danoPedido && r.propDecDanos > 0,
-    hasAjg: r.ajg,
+    r,
+    dec,
+    sp: fmtFrac(r.scorePeriodos, dec),
+    sb: fmtFrac(r.scoreBeneficio, dec),
+    st: fmtFrac(r.scoreTempo, dec),
+    sf: fmtFrac(r.scoreFinal, dec),
+    autor: fmtPct(r.autorPct, dec),
+    reu: fmtPct(r.reuPct, dec),
+    integralInss,
+    integralAutor,
+    reciproca: !integralInss && !integralAutor,
   };
 }
 
+const d = (x: Date | null) => (x ? formatDate(x) : '');
+
 // ── 1) Fundamentação ────────────────────────────────────────
 
+const METODO_TEMPORAL =
+  'Como o benefício foi concedido com DIB posterior à postulada, o êxito no pedido temporal é aferido na data do ajuizamento, segundo a mesma expressão econômica que define o valor da causa — parcelas vencidas acrescidas de doze vincendas (arts. 292, §§1º e 2º, e 323 do CPC) —, pela razão entre o período abrangido a partir da DIB fixada e o período abrangido a partir da DIB postulada.';
+
 function buildFundamentacao(ctx: MinutaCtx): string[] {
+  const { r } = ctx;
   const parts: string[] = [];
 
-  // Abertura
   parts.push('Para a distribuição dos ônus de sucumbência, adota-se critério objetivo de proveito econômico estimado, à luz do resultado efetivo dos pedidos formulados.');
 
-  // Metodologia
-  parts.push('Nos pedidos relacionados ao tempo de contribuição, consideram-se, com igual peso, o êxito no reconhecimento dos períodos controvertidos e o êxito no pedido de concessão do benefício na data postulada, aferido segundo a diferença entre a DIB postulada e a DIB efetivamente fixada.');
+  parts.push('Nos pedidos relacionados ao tempo de contribuição, consideram-se, com igual peso, o êxito no reconhecimento dos períodos controvertidos e o êxito no pedido de concessão do benefício na data postulada.');
 
-  // Aplicação ao caso
-  if (!ctx.isBeneficioConcedido) {
-    parts.push(`Na hipótese, o êxito quanto aos períodos controvertidos corresponde a ${ctx.sp}. Como não houve concessão do benefício, o êxito combinado nos pedidos relacionados ao tempo de contribuição corresponde a ${ctx.st}.`);
-  } else if (ctx.isDibIgualOuAnterior) {
-    parts.push(`Na hipótese, o êxito quanto aos períodos controvertidos corresponde a ${ctx.sp}. Concedido o benefício na data postulada, o êxito combinado nos pedidos relacionados ao tempo de contribuição corresponde a ${ctx.st}.`);
-  } else {
-    parts.push(`Na hipótese, o êxito quanto aos períodos controvertidos corresponde a ${ctx.sp}. Como o benefício foi deferido em data posterior à DIB postulada, o atendimento do pedido temporal é aferido pela razão entre o retroativo efetivamente obtido na data do ajuizamento (${ctx.r.obtidoDiasRetro} dias) e o retroativo pretendido (${ctx.r.totalDiasRetro} dias), o que conduz a êxito combinado de ${ctx.st} nos pedidos relacionados ao tempo de contribuição.`);
+  const abertura = `Na hipótese, o êxito quanto aos períodos controvertidos corresponde a ${ctx.sp}.`;
+
+  switch (r.casoBeneficio) {
+    case 'nao_concedido':
+      parts.push(`${abertura} Como não houve concessão do benefício, o êxito combinado nos pedidos relacionados ao tempo de contribuição corresponde a ${ctx.st}.`);
+      break;
+    case 'dib_igual':
+      parts.push(`${abertura} Concedido o benefício na data postulada, o êxito combinado nos pedidos relacionados ao tempo de contribuição corresponde a ${ctx.st}.`);
+      break;
+    case 'dib_anterior':
+      parts.push(`${abertura} Concedido o benefício com DIB anterior à postulada, o êxito combinado nos pedidos relacionados ao tempo de contribuição corresponde a ${ctx.st}.`);
+      break;
+    case 'dib_posterior':
+      parts.push(METODO_TEMPORAL);
+      parts.push(`${abertura} Postulada a DIB em ${d(r.dibPostulada)} e fixada em ${d(r.dibFixada)}, o benefício abrange ${fmtInt(r.diasObtidos)} dos ${fmtInt(r.diasPretendidos)} dias compreendidos entre a DIB postulada e a data em que se completam doze meses do ajuizamento (${d(r.horizonte)}), o que corresponde a êxito de ${ctx.sb} no pedido temporal e conduz a êxito combinado de ${ctx.st} nos pedidos relacionados ao tempo de contribuição.`);
+      break;
+    case 'dib_apos_horizonte':
+      parts.push(METODO_TEMPORAL);
+      parts.push(`${abertura} Fixada a DIB em ${d(r.dibFixada)}, quando já completados doze meses do ajuizamento (${d(r.horizonte)}), não há proveito econômico no pedido temporal aferível na data-base, o que conduz a êxito combinado de ${ctx.st} nos pedidos relacionados ao tempo de contribuição.`);
+      break;
   }
 
-  // Dano moral + fecho
-  if (ctx.hasDanos) {
-    parts.push(`Existindo pedido de indenização por dano moral no valor de ${fmtMoney(ctx.r.valorDanos)}, componente do valor atribuído à causa (${fmtMoney(ctx.r.valorCausa)}), aplica-se redutor proporcional de ${pct(ctx.r.propDecDanos, ctx.dec)}, refletindo a participação econômica do pedido indenizatório rejeitado. Após a incidência desse redutor, extrai-se êxito global de ${ctx.sf} para fins de sucumbência.`);
+  if (r.danoPedido && r.propDecDanos > 0) {
+    parts.push(`Existindo pedido de indenização por dano moral no valor de ${fmtMoney(r.valorDanos)}, componente do valor atribuído à causa (${fmtMoney(r.valorCausa)}), aplica-se redutor proporcional de ${fmtFrac(r.propDecDanos, ctx.dec)}, refletindo a participação econômica do pedido indenizatório rejeitado. Após a incidência desse redutor, extrai-se êxito global de ${ctx.sf} para fins de sucumbência.`);
   } else {
     parts.push(`Desse conjunto, extrai-se êxito global de ${ctx.sf} para fins de sucumbência.`);
   }
@@ -102,64 +92,71 @@ function buildFundamentacao(ctx: MinutaCtx): string[] {
 // ── 2) Enquadramento do resultado ───────────────────────────
 
 function buildResultadoSucumbencia(ctx: MinutaCtx): string[] {
-  if (ctx.isSucumbenciaIntegralReu) {
-    return ['Verifica-se que a parte autora decaiu de parcela mínima de seus pedidos, razão pela qual os ônus sucumbenciais devem ser integralmente suportados pela parte ré.'];
+  const min = ctx.r.sucumbMinAplicada;
+
+  if (ctx.integralInss) {
+    return [min
+      ? 'Verifica-se que a parte autora decaiu de parcela mínima de seus pedidos, razão pela qual os ônus sucumbenciais devem ser integralmente suportados pelo INSS (art. 86, parágrafo único, do CPC).'
+      : 'Verifica-se que a parte autora obteve êxito integral em seus pedidos, razão pela qual os ônus sucumbenciais devem ser integralmente suportados pelo INSS.'];
   }
 
-  if (ctx.isSucumbenciaIntegralAutor) {
-    if (ctx.isMinimaAutor) {
-      return ['Verifica-se que a parte autora obteve êxito mínimo em seus pedidos, razão pela qual deve arcar integralmente com os ônus sucumbenciais.'];
-    }
-    return ['Verifica-se que a parte autora decaiu integralmente dos pedidos, razão pela qual deve arcar integralmente com os ônus sucumbenciais.'];
+  if (ctx.integralAutor) {
+    return [min
+      ? 'Verifica-se que a parte autora obteve êxito mínimo em seus pedidos, razão pela qual deve arcar integralmente com os ônus sucumbenciais (art. 86, parágrafo único, do CPC).'
+      : 'Verifica-se que a parte autora decaiu integralmente dos pedidos, razão pela qual deve arcar integralmente com os ônus sucumbenciais.'];
   }
 
-  // Recíproca
-  const autorPct = ctx.r.honorAutorPct.toFixed(ctx.dec);
-  const reuPct = ctx.r.honorReuPct.toFixed(ctx.dec);
-  return [`Caracterizada a sucumbência recíproca, os ônus sucumbenciais ficam distribuídos na proporção de ${autorPct}% em favor da parte autora e de ${reuPct}% em favor da parte ré.`];
+  return [`Caracterizada a sucumbência recíproca (art. 86, caput, do CPC), os ônus sucumbenciais são distribuídos na proporção de ${ctx.autor} a cargo do INSS e ${ctx.reu} a cargo da parte autora.`];
 }
 
 // ── 3) Honorários ───────────────────────────────────────────
 
+const VEDADA_COMPENSACAO = 'vedada a compensação (art. 85, §14, do CPC)';
+
 function buildHonorarios(ctx: MinutaCtx): string[] {
-  const honAutor = ctx.r.honorAutorPct.toFixed(ctx.dec);
-  const honReu = ctx.r.honorReuPct.toFixed(ctx.dec);
+  const rateio = `cabendo ao INSS pagar ${ctx.autor} dessa verba ao procurador da parte autora e à parte autora pagar ${ctx.reu} ao procurador do INSS, ${VEDADA_COMPENSACAO}`;
 
-  if (ctx.isBeneficioConcedido) {
-    if (ctx.isSucumbenciaIntegralReu) {
-      return ['Condena-se o réu ao pagamento de honorários advocatícios, fixados no patamar mínimo da faixa aplicável do art. 85, §3º, do CPC, observada a Súmula 111 do STJ, incidindo sobre as parcelas vencidas até a data desta sentença.'];
+  if (ctx.r.beneficioConcedido) {
+    const base = 'fixados no patamar mínimo da faixa aplicável do art. 85, §3º, do CPC, sobre as parcelas vencidas até a data desta sentença (Súmula 111 do STJ)';
+    if (ctx.integralInss) {
+      return [`Condena-se o INSS ao pagamento de honorários advocatícios, ${base}.`];
     }
-    if (ctx.isSucumbenciaIntegralAutor) {
-      return ['Condena-se a parte autora ao pagamento de honorários advocatícios em favor do procurador da parte ré, fixados no patamar mínimo da faixa aplicável do art. 85, §3º, do CPC, observada a Súmula 111 do STJ, incidindo sobre as parcelas vencidas até a data desta sentença.'];
+    if (ctx.integralAutor) {
+      return [`Condena-se a parte autora ao pagamento de honorários advocatícios ao procurador do INSS, ${base}.`];
     }
-    return [`Os honorários advocatícios são fixados no patamar mínimo da faixa aplicável do art. 85, §3º, do CPC, observada a Súmula 111 do STJ, incidindo sobre as parcelas vencidas até a data desta sentença, cabendo ao réu o pagamento de ${honAutor}% desse montante em favor do procurador da parte autora, e à parte autora o pagamento de ${honReu}% em favor do procurador da parte ré.`];
+    return [`Os honorários advocatícios são ${base}, ${rateio}.`];
   }
 
-  // Benefício não concedido
-  if (ctx.isSucumbenciaIntegralReu) {
-    return ['Condena-se o réu ao pagamento de honorários advocatícios fixados em 10% sobre o valor atualizado da causa.'];
+  // Benefício não concedido: 10% sobre o valor atualizado da causa.
+  if (ctx.integralInss) {
+    return ['Condena-se o INSS ao pagamento de honorários advocatícios, fixados em 10% sobre o valor atualizado da causa.'];
   }
-  if (ctx.isSucumbenciaIntegralAutor) {
-    return ['Condena-se a parte autora ao pagamento de honorários advocatícios fixados em 10% sobre o valor atualizado da causa.'];
+  if (ctx.integralAutor) {
+    return ['Condena-se a parte autora ao pagamento de honorários advocatícios ao procurador do INSS, fixados em 10% sobre o valor atualizado da causa.'];
   }
-  return [`Os honorários advocatícios são fixados em 10% sobre o valor atualizado da causa, cabendo ao réu o pagamento de ${honAutor}% desse montante em favor do procurador da parte autora, e à parte autora o pagamento de ${honReu}% em favor do procurador da parte ré.`];
+  return [`Os honorários advocatícios são fixados em 10% sobre o valor atualizado da causa, ${rateio}.`];
 }
 
-// ── 4) AJG e Custas ─────────────────────────────────────────
+// ── 4) AJG e custas ─────────────────────────────────────────
 
 function buildAjgECustas(ctx: MinutaCtx): string[] {
   const parts: string[] = [];
 
-  if (ctx.hasAjg && !ctx.isSucumbenciaIntegralReu) {
-    parts.push('Suspende-se a exigibilidade das verbas sucumbenciais impostas à parte autora, nos termos do art. 98, §3º, do CPC.');
-  }
-
-  if (ctx.hasAjg) {
+  if (ctx.r.ajg) {
+    if (!ctx.integralInss) {
+      parts.push('Suspende-se a exigibilidade das verbas sucumbenciais impostas à parte autora, nos termos do art. 98, §3º, do CPC.');
+    }
     parts.push('As partes ficam isentas do pagamento de custas, na forma da lei.');
-  } else {
-    parts.push('Condena-se o INSS ao ressarcimento proporcional das custas adiantadas pela parte autora.');
+    return parts;
   }
 
+  if (ctx.integralInss) {
+    parts.push('Condena-se o INSS ao ressarcimento integral das custas adiantadas pela parte autora.');
+  } else if (ctx.integralAutor) {
+    parts.push('Custas pela parte autora.');
+  } else {
+    parts.push(`Condena-se o INSS ao ressarcimento de ${ctx.autor} das custas adiantadas pela parte autora.`);
+  }
   return parts;
 }
 
@@ -167,73 +164,10 @@ function buildAjgECustas(ctx: MinutaCtx): string[] {
 
 export function generateMinuta(r: CalcResult): string {
   const ctx = buildCtx(r);
-
-  const blocks = [
+  return [
     ...buildFundamentacao(ctx),
     ...buildResultadoSucumbencia(ctx),
     ...buildHonorarios(ctx),
     ...buildAjgECustas(ctx),
-  ];
-
-  return blocks.join('\n\n');
-}
-
-// ── Memória de cálculo ──────────────────────────────────────
-
-export function generateMemoria(r: CalcResult): string {
-  const dec = r.casasDecimais;
-  const lines: string[] = [];
-
-  lines.push('═══ MEMÓRIA DE CÁLCULO ═══');
-  lines.push('');
-
-  lines.push('▸ PERÍODOS');
-  lines.push(`  Dias controvertidos: ${r.diasCont}`);
-  lines.push(`  Dias acolhidos: ${r.diasAcol}`);
-  lines.push(`  Score períodos: ${pct(r.scorePeriodos, dec)}`);
-  lines.push('');
-
-  lines.push('▸ BENEFÍCIO / PEDIDO TEMPORAL');
-  lines.push(`  Concedido: ${r.beneficioConcedido ? 'Sim' : 'Não'}`);
-  if (r.ajuizamento) lines.push(`  Data do ajuizamento: ${formatDate(r.ajuizamento)}`);
-  if (r.derPedida) lines.push(`  DIB postulada: ${formatDate(r.derPedida)}`);
-  if (r.dibFixada) lines.push(`  DIB fixada: ${formatDate(r.dibFixada)}`);
-  if (r.marcoDefinidoPor) lines.push(`  Marco definido por: ${r.marcoDefinidoPor}`);
-  if (r.beneficioConcedido) {
-    lines.push(`  Retroativo pretendido (dias): ${r.totalDiasRetro}`);
-    lines.push(`  Retroativo obtido (dias): ${r.obtidoDiasRetro}`);
-  }
-  lines.push(`  Score benefício: ${pct(r.scoreBeneficio, dec)}`);
-  lines.push('');
-
-  lines.push('▸ COMBINAÇÃO (50% períodos + 50% benefício)');
-  lines.push(`  Score tempo: ${pct(r.scoreTempo, dec)}`);
-  lines.push('');
-
-  if (r.danoPedido) {
-    lines.push('▸ DANO MORAL');
-    lines.push(`  Valor da causa: ${fmtMoney(r.valorCausa)}`);
-    lines.push(`  Valor danos morais: ${fmtMoney(r.valorDanos)}`);
-    lines.push(`  Proporção (redutor): ${pct(r.propDecDanos, dec)}`);
-    lines.push('');
-  }
-
-  lines.push('▸ RESULTADO');
-  lines.push(`  Score final (êxito autor): ${pct(r.scoreFinal, dec)}`);
-  lines.push(`  Sucumbência mínima aplicada: ${r.sucumbMinAplicada ? 'Sim' : 'Não'}`);
-  if (r.sucumbMinAplicada) lines.push(`  Regra: ${r.sucumbMinRegra}`);
-  lines.push(`  Proporção autor: ${pct(r.autorShare, dec)}`);
-  lines.push(`  Proporção réu: ${pct(r.reuShare, dec)}`);
-  lines.push(`  Honorários autor: ${r.honorAutorPct.toFixed(dec)}%`);
-  lines.push(`  Honorários réu: ${r.honorReuPct.toFixed(dec)}%`);
-  lines.push('');
-
-  lines.push('▸ OBSERVAÇÕES');
-  lines.push('  Contagem de dias: datas inclusivas, diferença em dias corridos + 1.');
-  if (r.warnings.length > 0) {
-    lines.push('  Avisos:');
-    r.warnings.forEach(w => lines.push(`    ⚠ ${w.message}`));
-  }
-
-  return lines.join('\n');
+  ].join('\n\n');
 }

@@ -1,23 +1,25 @@
 import { CalcResult } from '@/lib/calculator';
 import { formatDate } from '@/lib/periodParser';
+import { fmtFrac, fmtPct, fmtInt, fmtMoney } from '@/lib/formatters';
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
-
-function pct(v: number, dec: number): string {
-  return (v * 100).toFixed(dec) + '%';
-}
-
-function fmtMoney(v: number): string {
-  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-}
 
 interface Props {
   result: CalcResult;
 }
 
+const CASO_LABEL: Record<CalcResult['casoBeneficio'], string> = {
+  nao_concedido: 'Benefício não concedido',
+  dib_igual: 'DIB fixada = DIB postulada',
+  dib_anterior: 'DIB fixada anterior à postulada',
+  dib_posterior: 'DIB fixada posterior à postulada',
+  dib_apos_horizonte: 'DIB fixada após 12 meses do ajuizamento',
+};
+
 export function CalculationMemory({ result: r }: Props) {
   const [open, setOpen] = useState(false);
   const d = r.casasDecimais;
+  const v = (x: string) => <span className="font-mono text-foreground">{x}</span>;
 
   return (
     <div className="rounded-lg border bg-card shadow-sm">
@@ -33,65 +35,59 @@ export function CalculationMemory({ result: r }: Props) {
 
       {open && (
         <div className="border-t px-4 pb-4 pt-3 space-y-4 text-sm">
-          {/* Períodos */}
           <div>
             <h4 className="font-semibold text-primary mb-1">Períodos</h4>
             <div className="space-y-0.5 text-muted-foreground">
-              <p>Dias controvertidos: <span className="font-mono text-foreground">{r.diasCont}</span></p>
-              <p>Dias acolhidos: <span className="font-mono text-foreground">{r.diasAcol}</span></p>
-              <p>Score períodos: <span className="font-mono text-foreground">{pct(r.scorePeriodos, d)}</span></p>
+              <p>Dias controvertidos: {v(fmtInt(r.diasCont))}</p>
+              <p>Dias acolhidos: {v(fmtInt(r.diasAcol))}</p>
+              <p>Êxito nos períodos: {v(fmtFrac(r.scorePeriodos, d))}</p>
             </div>
           </div>
 
-          {/* Benefício */}
           <div>
-            <h4 className="font-semibold text-primary mb-1">Benefício / Pedido Temporal</h4>
+            <h4 className="font-semibold text-primary mb-1">Benefício (data-base: ajuizamento)</h4>
             <div className="space-y-0.5 text-muted-foreground">
-              <p>Concedido: <span className="font-mono text-foreground">{r.beneficioConcedido ? 'Sim' : 'Não'}</span></p>
-              {r.ajuizamento && <p>Ajuizamento: <span className="font-mono text-foreground">{formatDate(r.ajuizamento)}</span></p>}
-              {r.derPedida && <p>DIB postulada: <span className="font-mono text-foreground">{formatDate(r.derPedida)}</span></p>}
-              {r.dibFixada && <p>DIB fixada: <span className="font-mono text-foreground">{formatDate(r.dibFixada)}</span></p>}
-              {r.marcoDefinidoPor && <p>Marco: <span className="font-mono text-foreground">{r.marcoDefinidoPor}</span></p>}
+              <p>Situação: {v(CASO_LABEL[r.casoBeneficio])}</p>
+              {r.ajuizamento && <p>Ajuizamento: {v(formatDate(r.ajuizamento))}</p>}
+              {r.horizonte && <p>12 meses do ajuizamento: {v(formatDate(r.horizonte))}</p>}
+              {r.dibPostulada && <p>DIB postulada: {v(formatDate(r.dibPostulada))}</p>}
+              {r.dibFixada && <p>DIB fixada: {v(formatDate(r.dibFixada))}</p>}
               {r.beneficioConcedido && (
                 <>
-                  <p>Retroativo pretendido: <span className="font-mono text-foreground">{r.totalDiasRetro} dias</span></p>
-                  <p>Retroativo obtido: <span className="font-mono text-foreground">{r.obtidoDiasRetro} dias</span></p>
+                  <p>Dias pretendidos (vencidas + 12 vincendas): {v(fmtInt(r.diasPretendidos))}</p>
+                  <p>Dias obtidos: {v(fmtInt(r.diasObtidos))}</p>
                 </>
               )}
-              <p>Score benefício: <span className="font-mono text-foreground">{pct(r.scoreBeneficio, d)}</span></p>
+              <p>Êxito no pedido temporal: {v(fmtFrac(r.scoreBeneficio, d))}</p>
             </div>
           </div>
 
-          {/* Combinação */}
           <div>
             <h4 className="font-semibold text-primary mb-1">Combinação (50/50)</h4>
-            <p className="text-muted-foreground">Score tempo: <span className="font-mono text-foreground">{pct(r.scoreTempo, d)}</span></p>
+            <p className="text-muted-foreground">Êxito combinado: {v(fmtFrac(r.scoreTempo, d))}</p>
           </div>
 
-          {/* Dano moral */}
           {r.danoPedido && (
             <div>
-              <h4 className="font-semibold text-primary mb-1">Dano Moral</h4>
+              <h4 className="font-semibold text-primary mb-1">Dano moral (rejeitado)</h4>
               <div className="space-y-0.5 text-muted-foreground">
-                <p>Valor da causa: <span className="font-mono text-foreground">{fmtMoney(r.valorCausa)}</span></p>
-                <p>Valor danos morais: <span className="font-mono text-foreground">{fmtMoney(r.valorDanos)}</span></p>
-                <p>Proporção (redutor): <span className="font-mono text-foreground">{pct(r.propDecDanos, d)}</span></p>
+                <p>Valor da causa: {v(fmtMoney(r.valorCausa))}</p>
+                <p>Valor do dano moral: {v(fmtMoney(r.valorDanos))}</p>
+                <p>Redutor: {v(fmtFrac(r.propDecDanos, d))}</p>
               </div>
             </div>
           )}
 
-          {/* Resultado */}
           <div>
             <h4 className="font-semibold text-primary mb-1">Resultado</h4>
             <div className="space-y-0.5 text-muted-foreground">
-              <p>Score final: <span className="font-mono text-foreground font-semibold">{pct(r.scoreFinal, d)}</span></p>
-              <p>Sucumbência mínima: <span className="font-mono text-foreground">{r.sucumbMinAplicada ? 'Sim' : 'Não'}</span></p>
+              <p>Êxito global: <span className="font-mono text-foreground font-semibold">{fmtFrac(r.scoreFinal, d)}</span></p>
+              <p>Sucumbência mínima: {v(r.sucumbMinAplicada ? 'Sim' : 'Não')}</p>
               {r.sucumbMinAplicada && <p className="text-xs text-warning">{r.sucumbMinRegra}</p>}
-              <p>Autor: <span className="font-mono text-foreground">{r.honorAutorPct.toFixed(d)}%</span> · Réu: <span className="font-mono text-foreground">{r.honorReuPct.toFixed(d)}%</span></p>
+              <p>A cargo do INSS: {v(fmtPct(r.autorPct, d))} · A cargo da parte autora: {v(fmtPct(r.reuPct, d))}</p>
             </div>
           </div>
 
-          {/* Warnings */}
           {r.warnings.length > 0 && (
             <div>
               <h4 className="font-semibold text-warning mb-1">Avisos</h4>
@@ -102,7 +98,7 @@ export function CalculationMemory({ result: r }: Props) {
           )}
 
           <p className="text-xs text-muted-foreground italic">
-            Contagem: datas inclusivas, diferença em dias corridos + 1.
+            Períodos: datas inclusivas. Benefício: dias da DIB até a véspera da data em que se completam 12 meses do ajuizamento.
           </p>
         </div>
       )}

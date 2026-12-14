@@ -49,8 +49,19 @@ export interface Period {
   end: Date;
 }
 
-export function parsePeriods(text: string): Period[] {
-  if (!text.trim()) return [];
+export interface ParsedPeriods {
+  periods: Period[];
+  /** Última data, descartada quando o texto contém número ímpar de datas. */
+  descartada: Date | null;
+}
+
+/**
+ * Extrai as datas do texto e as agrupa em pares (início, fim).
+ * Com número ímpar de datas, a última é descartada e devolvida em
+ * `descartada`, para que a interface possa alertar o usuário.
+ */
+export function parsePeriodsDetailed(text: string): ParsedPeriods {
+  if (!text.trim()) return { periods: [], descartada: null };
   const dates: Date[] = [];
   let match: RegExpExecArray | null;
   const re = new RegExp(DATE_RE.source, 'g');
@@ -58,14 +69,18 @@ export function parsePeriods(text: string): Period[] {
     const dt = parseDate(match[1], match[2], match[3]);
     if (dt) dates.push(dt);
   }
-  // group in pairs
   const periods: Period[] = [];
   for (let i = 0; i + 1 < dates.length; i += 2) {
     let a = dates[i], b = dates[i + 1];
     if (a > b) [a, b] = [b, a];
     periods.push({ start: a, end: b });
   }
-  return periods;
+  const descartada = dates.length % 2 === 1 ? dates[dates.length - 1] : null;
+  return { periods, descartada };
+}
+
+export function parsePeriods(text: string): Period[] {
+  return parsePeriodsDetailed(text).periods;
 }
 
 export function consolidate(periods: Period[]): Period[] {
