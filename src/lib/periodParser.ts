@@ -7,7 +7,7 @@
 /** Milissegundos em um dia (constante compartilhada). */
 export const MS_PER_DAY = 86_400_000;
 
-const DATE_RE = /(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/g;
+const DATE_RE = /(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/g;
 
 /**
  * Cria uma Date em UTC a partir dos componentes dd/mm/aaaa.
@@ -39,7 +39,7 @@ export function parseDate(d: string, m: string, y: string): Date | null {
  */
 export function parseSingleDate(s: string): Date | null {
   if (!s.trim()) return null;
-  const m = s.trim().match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+  const m = s.trim().match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
   if (!m) return null;
   return parseDate(m[1], m[2], m[3]);
 }
@@ -53,6 +53,11 @@ export interface ParsedPeriods {
   periods: Period[];
   /** Última data, descartada quando o texto contém número ímpar de datas. */
   descartada: Date | null;
+  /**
+   * Pares cuja data inicial era posterior à final (já reordenados).
+   * Costumam indicar data alheia no texto colado, que desloca os pares.
+   */
+  invertidos: Period[];
 }
 
 /**
@@ -61,7 +66,7 @@ export interface ParsedPeriods {
  * `descartada`, para que a interface possa alertar o usuário.
  */
 export function parsePeriodsDetailed(text: string): ParsedPeriods {
-  if (!text.trim()) return { periods: [], descartada: null };
+  if (!text.trim()) return { periods: [], descartada: null, invertidos: [] };
   const dates: Date[] = [];
   let match: RegExpExecArray | null;
   const re = new RegExp(DATE_RE.source, 'g');
@@ -70,13 +75,17 @@ export function parsePeriodsDetailed(text: string): ParsedPeriods {
     if (dt) dates.push(dt);
   }
   const periods: Period[] = [];
+  const invertidos: Period[] = [];
   for (let i = 0; i + 1 < dates.length; i += 2) {
     let a = dates[i], b = dates[i + 1];
-    if (a > b) [a, b] = [b, a];
+    if (a > b) {
+      [a, b] = [b, a];
+      invertidos.push({ start: a, end: b });
+    }
     periods.push({ start: a, end: b });
   }
   const descartada = dates.length % 2 === 1 ? dates[dates.length - 1] : null;
-  return { periods, descartada };
+  return { periods, descartada, invertidos };
 }
 
 export function parsePeriods(text: string): Period[] {

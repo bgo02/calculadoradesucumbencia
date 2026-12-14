@@ -2,7 +2,7 @@ import { useState, useCallback } from 'react';
 import { Scale, Calendar, FileText, ClipboardCopy, Download, RotateCcw, Beaker, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { FormSection } from '@/components/FormSection';
 import { CalculationMemory } from '@/components/CalculationMemory';
-import { CalcInput, CalcResult, calculate } from '@/lib/calculator';
+import { CalcInput, CalcResult, CalcWarning, calculate } from '@/lib/calculator';
 import { generateMinuta } from '@/lib/minutaGenerator';
 import { EXAMPLES, ExampleData } from '@/lib/examples';
 import { formatDateInput, formatCurrencyInput, parseCurrency, fmtMoney, fmtPct } from '@/lib/formatters';
@@ -25,6 +25,7 @@ const Index = () => {
   const [result, setResult] = useState<CalcResult | null>(null);
   const [minuta, setMinuta] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
+  const [warnings, setWarnings] = useState<CalcWarning[]>([]);
 
   const loadExample = useCallback((ex: ExampleData) => {
     setPeriodosControvertidos(ex.periodosControvertidos);
@@ -42,6 +43,7 @@ const Index = () => {
     setResult(null);
     setMinuta('');
     setErrors([]);
+    setWarnings([]);
     toast.success('Exemplo carregado!');
   }, []);
 
@@ -64,6 +66,7 @@ const Index = () => {
     };
 
     const { result: r, errors: errs } = calculate(input);
+    setWarnings(r.warnings);
 
     if (errs.length > 0) {
       setErrors(errs);
@@ -112,6 +115,7 @@ const Index = () => {
     setResult(null);
     setMinuta('');
     setErrors([]);
+    setWarnings([]);
   }, []);
 
   return (
@@ -414,9 +418,9 @@ const Index = () => {
               </div>
             )}
 
-            {result && result.warnings.length > 0 && (
+            {warnings.length > 0 && (
               <div className="rounded-md border border-warning/30 bg-warning/5 p-3">
-                {result.warnings.map((w, i) => (
+                {warnings.map((w, i) => (
                   <p key={i} className="flex items-center gap-2 text-sm text-warning">
                     <AlertCircle className="h-4 w-4 shrink-0" /> {w.message}
                   </p>

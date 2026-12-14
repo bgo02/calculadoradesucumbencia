@@ -27,8 +27,8 @@ describe('horizonte (ajuizamento + 12 meses)', () => {
   it('soma doze meses', () => {
     expect(formatDate(addDozeMeses(parseSingleDate('02/04/2024')!))).toBe('02/04/2025');
   });
-  it('29/02 vira 28/02 do ano seguinte', () => {
-    expect(formatDate(addDozeMeses(parseSingleDate('29/02/2024')!))).toBe('28/02/2025');
+  it('29/02 vence no dia imediato, 01/03 (art. 132, §3º, do CC)', () => {
+    expect(formatDate(addDozeMeses(parseSingleDate('29/02/2024')!))).toBe('01/03/2025');
   });
 });
 
@@ -185,6 +185,14 @@ describe('leitura dos períodos', () => {
   it('avisa número ímpar de datas', () => {
     const { r } = run({ periodosControvertidos: '01/01/1995 a 31/12/2000 DER 10/01/2023' });
     expect(r.warnings.some(w => w.message.includes('10/01/2023'))).toBe(true);
+  });
+  it('avisa par invertido (data alheia desloca os pares)', () => {
+    const { r } = run({ periodosControvertidos: 'DER 10/01/2023\n01/01/1995 a 31/12/2000\n01/01/2002' });
+    expect(r.warnings.some(w => w.message.includes('data inicial posterior à final'))).toBe(true);
+  });
+  it('avisa texto sem datas reconhecidas', () => {
+    const { r } = run({ periodosAcolhidos: 'todos' });
+    expect(r.warnings.some(w => w.message.includes('Nenhum período reconhecido'))).toBe(true);
   });
   it('avisa acolhidos fora dos controvertidos', () => {
     const { r } = run({ periodosAcolhidos: '01/01/1995 a 31/12/2001' });

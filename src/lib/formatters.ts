@@ -22,12 +22,18 @@ export function parseCurrency(formatted: string): number {
   return isNaN(num) ? 0 : num;
 }
 
+/** Arredondamento usado tanto no motor quanto no texto. */
+export function roundTo(v: number, decimals: number): number {
+  const f = Math.pow(10, decimals);
+  return Math.round(v * f) / f;
+}
+
 /**
  * Número em formato brasileiro, com até `dec` casas decimais e sem
  * zeros à direita: 100 → "100"; 37.5 → "37,5"; 40.22 → "40,22".
  */
 export function fmtNum(v: number, dec: number): string {
-  return v.toLocaleString('pt-BR', {
+  return roundTo(v, dec).toLocaleString('pt-BR', {
     minimumFractionDigits: 0,
     maximumFractionDigits: dec,
   });

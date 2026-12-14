@@ -18,7 +18,7 @@ import {
   formatDate,
   MS_PER_DAY,
 } from './periodParser';
-import { fmtPct } from './formatters';
+import { fmtPct, roundTo } from './formatters';
 
 export interface CalcInput {
   periodosControvertidos: string;
@@ -108,22 +108,14 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function roundTo(v: number, decimals: number): number {
-  const f = Math.pow(10, decimals);
-  return Math.round(v * f) / f;
-}
-
 /**
- * Mesma data, doze meses depois (UTC). Para 29/02, usa 28/02 do ano
- * seguinte, em vez do transbordamento para 01/03 que o Date faria.
+ * Data em que se completam doze meses (UTC): dia de igual número do
+ * ano seguinte ou, faltando exata correspondência (29/02), o dia
+ * imediato — 01/03 (art. 132, §3º, do CC). O transbordamento nativo
+ * do Date produz exatamente esse resultado.
  */
 export function addDozeMeses(d: Date): Date {
-  const y = d.getUTCFullYear() + 1;
-  const m = d.getUTCMonth();
-  const day = d.getUTCDate();
-  const dt = new Date(Date.UTC(y, m, day));
-  if (dt.getUTCMonth() !== m) return new Date(Date.UTC(y, m + 1, 0));
-  return dt;
+  return new Date(Date.UTC(d.getUTCFullYear() + 1, d.getUTCMonth(), d.getUTCDate()));
 }
 
 /**
@@ -148,18 +140,30 @@ export function calculate(input: CalcInput): { result: CalcResult; errors: strin
   const contParsed = parsePeriodsDetailed(input.periodosControvertidos);
   const acolParsed = parsePeriodsDetailed(input.periodosAcolhidos);
 
-  if (contParsed.descartada) {
-    warnings.push({
-      field: 'periodosControvertidos',
-      message: `Número ímpar de datas nos períodos controvertidos; a última (${formatDate(contParsed.descartada)}) foi desconsiderada. Verifique se o texto colado contém data alheia aos períodos.`,
-    });
-  }
-  if (acolParsed.descartada) {
-    warnings.push({
-      field: 'periodosAcolhidos',
-      message: `Número ímpar de datas nos períodos acolhidos; a última (${formatDate(acolParsed.descartada)}) foi desconsiderada. Verifique se o texto colado contém data alheia aos períodos.`,
-    });
-  }
+  const avisosLeitura = (
+    parsed: typeof contParsed,
+    texto: string,
+    field: string,
+    nome: string,
+  ) => {
+    if (texto.trim() && parsed.periods.length === 0) {
+      warnings.push({ field, message: `Nenhum período reconhecido nos ${nome}; verifique o formato das datas.` });
+    }
+    if (parsed.descartada) {
+      warnings.push({
+        field,
+        message: `Número ímpar de datas nos ${nome}; a última (${formatDate(parsed.descartada)}) foi desconsiderada. Verifique se o texto colado contém data alheia aos períodos.`,
+      });
+    }
+    for (const p of parsed.invertidos) {
+      warnings.push({
+        field,
+        message: `Período com data inicial posterior à final nos ${nome} (lido como ${formatDate(p.start)} a ${formatDate(p.end)}). Verifique se o texto colado contém data alheia aos períodos.`,
+      });
+    }
+  };
+  avisosLeitura(contParsed, input.periodosControvertidos, 'periodosControvertidos', 'períodos controvertidos');
+  avisosLeitura(acolParsed, input.periodosAcolhidos, 'periodosAcolhidos', 'períodos acolhidos');
 
   const contPeriods = consolidate(contParsed.periods);
   const diasCont = countDays(contPeriods);
